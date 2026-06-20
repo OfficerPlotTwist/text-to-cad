@@ -984,6 +984,14 @@ export function useViewerPicking({
         return pickPartReferenceFromIntersections(modelIntersections);
       }
       if (pickMode === VIEWER_PICK_MODE.AUTO) {
+        // On HOVER, highlight the whole part under the cursor (consistent part
+        // hover even when that part's face/edge list is expanded). Topology
+        // (face/edge) resolution stays the priority for click/selection and for
+        // explicit list-row hover via preferTopology above.
+        if (hover) {
+          return pickPartReferenceFromIntersections(modelIntersections) ||
+            pickTopologyReference(modelIntersections, clientX, clientY, { hover });
+        }
         return pickTopologyReference(modelIntersections, clientX, clientY, { hover }) ||
           pickPartReferenceFromIntersections(modelIntersections);
       }
