@@ -21,6 +21,8 @@ import ViewerLoadingOverlay from "./workbench/ViewerLoadingOverlay";
 import FloatingToolBar from "./workbench/FloatingToolBar";
 import CadWorkspaceTopBar from "./workbench/CadWorkspaceTopBar";
 import CadWorkspaceHome from "./workbench/CadWorkspaceHome";
+import { FeatureLegendPanel } from "@/components/workbench/FeatureLegendPanel";
+import { buildLegendRows, ghostPartIds } from "@/workbench/featureLegend";
 import { useCadAssets } from "./workbench/hooks/useCadAssets";
 import {
   resolveDesktopPanelWidths,
@@ -1199,6 +1201,7 @@ export default function CadWorkspace({
   const [activeTreeNodeScrollKey, setActiveTreeNodeScrollKey] = useState("");
   const [hiddenPartIds, setHiddenPartIds] = useState([]);
   const [isolatedAssemblyNodeIds, setIsolatedAssemblyNodeIds] = useState([]);
+  const [ghostOn, setGhostOn] = useState(true);
   const [viewerContextMenu, setViewerContextMenu] = useState(null);
   const [displaySettings, setDisplaySettings] = useState(() => normalizeDisplaySettings());
   const [hoveredListPartId, setHoveredListPartId] = useState("");
@@ -2842,6 +2845,22 @@ export default function CadWorkspace({
       meshData: selectedMeshData
     });
   }, [assemblyRoot, isStepView, selectedEntry, selectedMeshData]);
+  const labelToPartIds = useMemo(() => {
+    const map = {};
+    const walk = (node) => {
+      if (!node) return;
+      const label = node.label || node.displayName || node.name;
+      const leaves = Array.isArray(node.leafPartIds) ? node.leafPartIds : [];
+      if (label && leaves.length) map[label] = leaves;
+      (node.children || []).forEach(walk);
+    };
+    walk(stepTreeRoot);
+    return map;
+  }, [stepTreeRoot]);
+  const legendRows = useMemo(
+    () => buildLegendRows(selectedStepModuleDefinition?.features || [], labelToPartIds),
+    [selectedStepModuleDefinition, labelToPartIds]
+  );
   const assemblyLeafParts = useMemo(() => {
     return Array.isArray(selectedMeshData?.parts) ? selectedMeshData.parts : flattenAssemblyLeafParts(assemblyRoot);
   }, [assemblyRoot, selectedMeshData?.parts]);
@@ -7575,6 +7594,69 @@ export default function CadWorkspace({
     setHiddenPartIds((current) => (current.length ? [] : current));
   }, []);
 
+  const isolatedFeatureId = useMemo(() => {
+    // Reflect single-feature isolation back to the panel when exactly one
+    // feature's parts are isolated; otherwise null.
+    const focused = new Set(isolatedAssemblyNodeIds);
+    if (!focused.size) return null;
+    const match = legendRows.find(
+      (r) => r.partIds.length && r.partIds.every((id) => focused.has(id))
+    );
+    return match ? match.id : null;
+  }, [isolatedAssemblyNodeIds, legendRows]);
+
+  const handleToggleFeatureHide = useCallback((partIds) => {
+    (partIds || []).forEach((id) => togglePartVisibility(id));
+  }, [togglePartVisibility]);
+
+  const handleIsolateFeature = useCallback((featureId, partIds) => {
+    focusStepTreeNode(partIds);
+  }, [focusStepTreeNode]);
+
+  const handleToggleGhost = useCallback(() => {
+    const ghosts = ghostPartIds(legendRows);
+    setGhostOn((prev) => {
+      const next = !prev;
+      // next === false  -> hide all cut parts;  next === true -> show them
+      setHiddenPartIds((hidden) => {
+        const set = new Set(hidden);
+        ghosts.forEach((id) => (next ? set.delete(id) : set.add(id)));
+        return Array.from(set);
+      });
+      return next;
+    });
+  }, [legendRows]);
+
+  const handleLegendReset = useCallback(() => {
+    handleShowAllHiddenParts();
+    handleExitIsolate();
+    setGhostOn(true);
+  }, [handleShowAllHiddenParts, handleExitIsolate]);
+
+  // Apply the sidecar's view.ghostCutters default once per loaded STEP-module
+  // definition. Guarded by a ref of the last-applied url so it never
+  // loop-applies on re-render.
+  const appliedGhostDefaultUrlRef = useRef("");
+  useEffect(() => {
+    if (!selectedStepModuleUrl || !selectedStepModuleDefinition) {
+      return;
+    }
+    if (appliedGhostDefaultUrlRef.current === selectedStepModuleUrl) {
+      return;
+    }
+    appliedGhostDefaultUrlRef.current = selectedStepModuleUrl;
+    const view = selectedStepModuleDefinition?.view;
+    if (view && typeof view.ghostCutters === "boolean") {
+      setGhostOn(view.ghostCutters);
+      if (!view.ghostCutters) {
+        const ghosts = ghostPartIds(
+          buildLegendRows(selectedStepModuleDefinition.features || [], labelToPartIds)
+        );
+        setHiddenPartIds((hidden) => Array.from(new Set([...hidden, ...ghosts])));
+      }
+    }
+  }, [selectedStepModuleUrl, selectedStepModuleDefinition, labelToPartIds]);
+
   const handleModelHoverChange = useCallback((referenceId) => {
     if (stepModuleTreeSelectionDisabled) {
       setHoveredModelReferenceId("");
@@ -9190,6 +9272,18 @@ export default function CadWorkspace({
             ) : null}
           </div>
         </div>
+
+        <FeatureLegendPanel
+          rows={legendRows}
+          hiddenPartIds={hiddenPartIds}
+          isolatedFeatureId={isolatedFeatureId}
+          ghostOn={ghostOn}
+          onToggleHide={handleToggleFeatureHide}
+          onIsolate={handleIsolateFeature}
+          onExitIsolate={handleExitIsolate}
+          onToggleGhost={handleToggleGhost}
+          onReset={handleLegendReset}
+        />
 
         <StatusToast
           copyStatus={copyStatus}
