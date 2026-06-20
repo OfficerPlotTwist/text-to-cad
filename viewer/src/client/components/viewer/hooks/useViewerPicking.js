@@ -987,6 +987,14 @@ export function useViewerPicking({
         return pickTopologyReference(modelIntersections, clientX, clientY, { hover }) ||
           pickPartReferenceFromIntersections(modelIntersections);
       }
+      // Part-level hover fallback: when the pick mode resolves nothing (e.g.
+      // NONE while the topology face/edge list is expanded, or a STEP with no
+      // pickable topology), still highlight the part under the cursor on hover
+      // so part hover keeps working. Click/activation (hover === false) is
+      // unchanged, so this never causes accidental selection.
+      if (hover) {
+        return pickPartReferenceFromIntersections(modelIntersections);
+      }
       return null;
     }
 
