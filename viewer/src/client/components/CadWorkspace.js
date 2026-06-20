@@ -1201,7 +1201,10 @@ export default function CadWorkspace({
   const [activeTreeNodeScrollKey, setActiveTreeNodeScrollKey] = useState("");
   const [hiddenPartIds, setHiddenPartIds] = useState([]);
   const [isolatedAssemblyNodeIds, setIsolatedAssemblyNodeIds] = useState([]);
-  const [ghostOn, setGhostOn] = useState(true);
+  // Feature legend tab: "positive" hides the cut (negative) features; "negative"
+  // shows them as see-through ghosts. Cutter visibility/transparency derive from
+  // this reactively (see viewerHiddenPartIds / viewerTranslucentPartIds).
+  const [activeFeatureTab, setActiveFeatureTab] = useState("positive");
   const [viewerContextMenu, setViewerContextMenu] = useState(null);
   const [displaySettings, setDisplaySettings] = useState(() => normalizeDisplaySettings());
   const [hoveredListPartId, setHoveredListPartId] = useState("");
@@ -2861,6 +2864,7 @@ export default function CadWorkspace({
     () => buildLegendRows(selectedStepModuleDefinition?.features || [], labelToPartIds),
     [selectedStepModuleDefinition, labelToPartIds]
   );
+  const cutPartIds = useMemo(() => ghostPartIds(legendRows), [legendRows]);
   const assemblyLeafParts = useMemo(() => {
     return Array.isArray(selectedMeshData?.parts) ? selectedMeshData.parts : flattenAssemblyLeafParts(assemblyRoot);
   }, [assemblyRoot, selectedMeshData?.parts]);
@@ -5766,8 +5770,16 @@ export default function CadWorkspace({
     focusedAssemblyRenderPartIds
   ]);
   const viewerHiddenPartIds = useMemo(() => {
+    // Hide the cut (negative) features while the positive tab is active.
+    if (activeFeatureTab !== "negative" && cutPartIds.length) {
+      return Array.from(new Set([...hiddenPartIds, ...cutPartIds]));
+    }
     return hiddenPartIds;
-  }, [hiddenPartIds]);
+  }, [hiddenPartIds, activeFeatureTab, cutPartIds]);
+  const viewerTranslucentPartIds = useMemo(() => {
+    // Show the cut features see-through while the negative tab is active.
+    return activeFeatureTab === "negative" ? cutPartIds : EMPTY_LIST;
+  }, [activeFeatureTab, cutPartIds]);
   const viewerAssemblyRenderParts = useMemo(() => {
     if (!isAssemblyView || !selectedAssemblyInteractionReady) {
       return EMPTY_LIST;
@@ -7613,49 +7625,15 @@ export default function CadWorkspace({
     focusStepTreeNode(partIds);
   }, [focusStepTreeNode]);
 
-  const handleToggleGhost = useCallback(() => {
-    const ghosts = ghostPartIds(legendRows);
-    setGhostOn((prev) => {
-      const next = !prev;
-      // next === false  -> hide all cut parts;  next === true -> show them
-      setHiddenPartIds((hidden) => {
-        const set = new Set(hidden);
-        ghosts.forEach((id) => (next ? set.delete(id) : set.add(id)));
-        return Array.from(set);
-      });
-      return next;
-    });
-  }, [legendRows]);
+  const handleSelectFeatureTab = useCallback((tab) => {
+    setActiveFeatureTab(tab === "negative" ? "negative" : "positive");
+  }, []);
 
   const handleLegendReset = useCallback(() => {
     handleShowAllHiddenParts();
     handleExitIsolate();
-    setGhostOn(true);
+    setActiveFeatureTab("positive");
   }, [handleShowAllHiddenParts, handleExitIsolate]);
-
-  // Apply the sidecar's view.ghostCutters default once per loaded STEP-module
-  // definition. Guarded by a ref of the last-applied url so it never
-  // loop-applies on re-render.
-  const appliedGhostDefaultUrlRef = useRef("");
-  useEffect(() => {
-    if (!selectedStepModuleUrl || !selectedStepModuleDefinition) {
-      return;
-    }
-    if (appliedGhostDefaultUrlRef.current === selectedStepModuleUrl) {
-      return;
-    }
-    appliedGhostDefaultUrlRef.current = selectedStepModuleUrl;
-    const view = selectedStepModuleDefinition?.view;
-    if (view && typeof view.ghostCutters === "boolean") {
-      setGhostOn(view.ghostCutters);
-      if (!view.ghostCutters) {
-        const ghosts = ghostPartIds(
-          buildLegendRows(selectedStepModuleDefinition.features || [], labelToPartIds)
-        );
-        setHiddenPartIds((hidden) => Array.from(new Set([...hidden, ...ghosts])));
-      }
-    }
-  }, [selectedStepModuleUrl, selectedStepModuleDefinition, labelToPartIds]);
 
   const handleModelHoverChange = useCallback((referenceId) => {
     if (stepModuleTreeSelectionDisabled) {
@@ -8801,6 +8779,7 @@ export default function CadWorkspace({
           assemblyPickingActive={viewerInAssemblyMode}
           assemblyParts={viewerAssemblyRenderParts}
           hiddenPartIds={viewerHiddenPartIds}
+          translucentPartIds={viewerTranslucentPartIds}
           selectedPartIds={viewerSelectedPartIds}
           hoveredPartId={viewerHoveredPartIds}
           assemblyMates={selectedAssemblyMates}
@@ -9277,11 +9256,11 @@ export default function CadWorkspace({
           rows={legendRows}
           hiddenPartIds={hiddenPartIds}
           isolatedFeatureId={isolatedFeatureId}
-          ghostOn={ghostOn}
+          activeTab={activeFeatureTab}
+          onSelectTab={handleSelectFeatureTab}
           onToggleHide={handleToggleFeatureHide}
           onIsolate={handleIsolateFeature}
           onExitIsolate={handleExitIsolate}
-          onToggleGhost={handleToggleGhost}
           onReset={handleLegendReset}
         />
 

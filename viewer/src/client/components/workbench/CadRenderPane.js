@@ -319,6 +319,7 @@ export default function CadRenderPane({
   assemblyParts,
   hiddenPartIds,
   selectedPartIds,
+  translucentPartIds = EMPTY_LIST,
   hoveredPartId,
   assemblyMates = EMPTY_LIST,
   selectedMateIds = EMPTY_LIST,
@@ -566,6 +567,7 @@ export default function CadRenderPane({
           pickableParts={dxfMode || urdfMode || pathPreviewMode ? EMPTY_LIST : assemblyParts}
           hiddenPartIds={dxfMode || pathPreviewMode ? [] : hiddenPartIds}
           selectedPartIds={dxfMode || pathPreviewMode ? [] : selectedPartIds}
+          translucentPartIds={dxfMode || pathPreviewMode ? [] : translucentPartIds}
           hoveredPartId={dxfMode || pathPreviewMode ? "" : hoveredPartId}
           assemblyMates={dxfMode || pathPreviewMode ? [] : assemblyMates}
           selectedMateIds={dxfMode || pathPreviewMode ? [] : selectedMateIds}

@@ -45,6 +45,11 @@ export function saturatedHighlightColor(THREE, baseColor, fallback, shift = SELE
   const color = baseColor.clone();
   const hsl = { h: 0, s: 0, l: 0 };
   color.getHSL(hsl);
+  // Near-gray parts have no meaningful hue to saturate — saturating them would
+  // pull an arbitrary (red) hue, so keep the reference highlight color instead.
+  if (hsl.s < 0.12) {
+    return fallback;
+  }
   color.setHSL(
     hsl.h,
     clamp(hsl.s + (shift?.sat ?? 0), 0, 1),
@@ -204,11 +209,15 @@ export function applyPartVisualState(THREE, records, {
   hoveredPartId,
   focusedPartId,
   selectedPartIds,
+  translucentPartIds,
   showEdges,
   displayMode = CAD_DISPLAY_MODE.SOLID
 }) {
   const hidden = new Set(Array.isArray(hiddenPartIds) ? hiddenPartIds : []);
   const selected = new Set(Array.isArray(selectedPartIds) ? selectedPartIds : []);
+  // Parts rendered as see-through ghosts (e.g. negative/cut features when the
+  // negative feature tab is active). They stay visible but at low opacity.
+  const translucent = new Set(Array.isArray(translucentPartIds) ? translucentPartIds : []);
   const hovered = new Set(
     (Array.isArray(hoveredPartId) ? hoveredPartId : [hoveredPartId])
       .map((id) => String(id || "").trim())
@@ -289,9 +298,13 @@ export function applyPartVisualState(THREE, records, {
           )
         : clamp(highlightEdgeOpacity * effectOpacity, 0, 1)
       : baseEffectSurfaceOpacity;
-    const nextSurfaceOpacity = isHidden ? 0 : isDimmed ? dimmedSurfaceOpacity : highlightedSurfaceOpacity;
-    syncSurfaceTransparency(record, isHidden || isDimmed || isHighlighted, nextSurfaceOpacity, {
-      writeTransparentDepth: !isHidden && !isDimmed && !transparentDisplayMode
+    const isTranslucent = !isHidden && partIdMatchesSet(record.partId, translucent);
+    const baseNextSurfaceOpacity = isHidden ? 0 : isDimmed ? dimmedSurfaceOpacity : highlightedSurfaceOpacity;
+    const nextSurfaceOpacity = isTranslucent && !isHidden && !isDimmed
+      ? Math.min(baseNextSurfaceOpacity, 0.35)
+      : baseNextSurfaceOpacity;
+    syncSurfaceTransparency(record, isHidden || isDimmed || isHighlighted || isTranslucent, nextSurfaceOpacity, {
+      writeTransparentDepth: !isHidden && !isDimmed && !isTranslucent && !transparentDisplayMode
     });
     record.material.opacity = nextSurfaceOpacity;
 

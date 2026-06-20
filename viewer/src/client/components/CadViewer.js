@@ -2046,6 +2046,7 @@ const CadViewer = forwardRef(function CadViewer({
   pickableParts = [],
   hiddenPartIds = [],
   selectedPartIds = [],
+  translucentPartIds = [],
   hoveredPartId = "",
   assemblyMates = [],
   selectedMateIds = [],
@@ -2312,6 +2313,7 @@ const CadViewer = forwardRef(function CadViewer({
       hoveredPartId: partVisualStateEnabled ? hoveredPartId : "",
       focusedPartId: partVisualStateEnabled ? focusedPartIds : [],
       selectedPartIds: partVisualStateEnabled ? selectedPartIds : [],
+      translucentPartIds: partVisualStateEnabled ? translucentPartIds : [],
       showEdges: recordEdgesVisible,
       displayMode: normalizedDisplayMode
     };
@@ -2324,6 +2326,7 @@ const CadViewer = forwardRef(function CadViewer({
     hoveredPartId,
     partVisualStateEnabled,
     selectedPartIds,
+    translucentPartIds,
     viewerTheme,
     visualEdgeSettings
   ]);
