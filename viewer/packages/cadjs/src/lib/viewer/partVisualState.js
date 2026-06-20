@@ -333,14 +333,16 @@ export function applyPartVisualState(THREE, records, {
             : baseEdgeOpacity * effectEdgeOpacity);
     }
 
-    // Occlusion ghost: only a SELECTED part shows its see-through ghost, tinted
-    // to the same saturated highlight. The GreaterDepth material (see cadScene)
-    // makes it appear only where the part is blocked by other geometry.
+    // Occlusion ghost: only a SELECTED part shows its see-through ghost. It is
+    // tinted to the selection BLUE (selectedSurfaceColor) — a distinct cue that
+    // reads as "this is behind something" — while the visible surface keeps the
+    // saturated tone shift of its own color. The GreaterDepth material (see
+    // cadScene) makes the ghost appear only where the part is occluded.
     if (record.ghostMesh && record.ghostMaterial) {
       const showGhost = isSelected && !isHidden;
       record.ghostMesh.visible = showGhost;
       if (showGhost) {
-        record.ghostMaterial.color.copy(highlightSurface || record.baseColor || record.ghostMaterial.color);
+        record.ghostMaterial.color.copy(selectedSurfaceColor);
       }
     }
   }
