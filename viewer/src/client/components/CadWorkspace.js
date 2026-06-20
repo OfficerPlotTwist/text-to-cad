@@ -23,6 +23,7 @@ import CadWorkspaceTopBar from "./workbench/CadWorkspaceTopBar";
 import CadWorkspaceHome from "./workbench/CadWorkspaceHome";
 import { FeatureLegendPanel } from "@/components/workbench/FeatureLegendPanel";
 import { buildLegendRows, ghostPartIds } from "@/workbench/featureLegend";
+import { resolveModelHoverState } from "@/workbench/modelHoverRouting";
 import { useCadAssets } from "./workbench/hooks/useCadAssets";
 import {
   resolveDesktopPanelWidths,
@@ -7635,25 +7636,23 @@ export default function CadWorkspace({
     setActiveFeatureTab("positive");
   }, [handleShowAllHiddenParts, handleExitIsolate]);
 
-  const handleModelHoverChange = useCallback((referenceId) => {
+  const handleModelHoverChange = useCallback((referenceId, { kind } = {}) => {
     if (stepModuleTreeSelectionDisabled) {
       setHoveredModelReferenceId("");
       setHoveredModelPartId("");
       return;
     }
-    if (viewerInAssemblyMode) {
-      const pickedPartId = String(referenceId || "").trim();
-      if (!pickedPartId) {
-        setHoveredModelReferenceId("");
-        setHoveredModelPartId("");
-        return;
-      }
-      setHoveredModelReferenceId("");
-      setHoveredModelPartId(resolvePickedAssemblyPartId(pickedPartId));
-      return;
-    }
-    const nextReferenceId = String(referenceId || "").trim();
+    // The picking hook reports whether the hovered id is a part or a topology
+    // reference; route each into its own bucket so a part id never leaks into the
+    // reference highlight (which silently breaks part hover) and vice versa.
+    const { partId, referenceId: nextReferenceId } = resolveModelHoverState({
+      id: referenceId,
+      kind,
+      inAssemblyMode: viewerInAssemblyMode,
+      resolveAssemblyPartId: resolvePickedAssemblyPartId
+    });
     setHoveredModelReferenceId(nextReferenceId);
+    setHoveredModelPartId(partId);
   }, [viewerInAssemblyMode, resolvePickedAssemblyPartId, stepModuleTreeSelectionDisabled]);
 
   const handleModelReferenceActivate = useCallback((referenceId, { multiSelect = false } = {}) => {

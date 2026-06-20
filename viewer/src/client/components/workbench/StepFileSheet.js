@@ -7,6 +7,7 @@ import {
   stepTreeRootChildIndexForNode,
   stepTreeNodeChildren
 } from "cadjs/lib/step/stepTree";
+import { resolvePartVersion } from "cadjs/lib/step/partVersion";
 import { resolveStepModuleNumberControlStep } from "@/workbench/stepModuleParameterControls";
 import { useStepAnimationElapsed } from "@/workbench/stepAnimationStore";
 import {
@@ -433,10 +434,21 @@ function TopologyTreeGlyph({ row, type }) {
   return null;
 }
 
+function TopologyGroupGlyph() {
+  return (
+    <TopologySvg>
+      <path d="M2.5 5.5h3.4l1.1 1.3h6.5v6.4H2.5z" />
+    </TopologySvg>
+  );
+}
+
 function StepTreeRowGlyph({ row }) {
   const topologyType = topologyTreeRowType(row);
   if (topologyType) {
     return <TopologyTreeGlyph row={row} type={topologyType} />;
+  }
+  if (String(row?.nodeType || row?.node?.nodeType || "").trim() === "topology-group") {
+    return <TopologyGroupGlyph />;
   }
   return null;
 }
@@ -593,6 +605,10 @@ export default function StepFileSheet({
     return new Set(selectableNodeIds.map((id) => String(id || "").trim()).filter(Boolean));
   }, [selectableNodeIds]);
   const treeRoot = stepTreeRoot;
+  const partVersion = resolvePartVersion({
+    entry: selectedEntry,
+    manifest: stepModule?.definition?.manifest
+  });
   const treeRootChildren = stepTreeNodeChildren(treeRoot);
   const elideRootTreeRow = treeRootChildren.length > 0 && (
     isAssemblyView ||
@@ -881,7 +897,17 @@ export default function StepFileSheet({
 
         <FileSheetSection
           value={treeSectionId}
-          title="Tree"
+          title={partVersion ? (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span>Tree</span>
+              <span
+                className="shrink-0 rounded border border-border px-1 text-[10px] font-normal leading-4 text-muted-foreground"
+                title={`Version ${partVersion}`}
+              >
+                {partVersion}
+              </span>
+            </span>
+          ) : "Tree"}
           triggerProps={{ title: treeSelectionTitle || undefined }}
         >
             <div className="max-w-full overflow-hidden px-1.5 pb-2">
@@ -929,6 +955,10 @@ export default function StepFileSheet({
                   const rowAriaLabel = stepTreeRowAriaLabel(row, topologyType, rowDetail);
                   const rowHasChildren = rowCanExpandOrLoad(row);
                   const rowExpanded = Boolean(row.expanded);
+                  // Topology category folders (Shapes / Faces / Edges) are
+                  // expand-only: they toggle their submenu but cannot be selected,
+                  // hidden, or isolated.
+                  const expandOnlyRow = row.node?.expandOnly === true && rowHasChildren;
                   const selected = topologyRow
                     ? selectedReferenceIdSet.has(topologyReferenceId)
                     : selectedIds.includes(selectionRowId);
@@ -943,12 +973,18 @@ export default function StepFileSheet({
                   const focused = !topologyRow && focusedNodeIdSet.has(rowId);
                   const topologyShapeOfFocusedPart = topologyType === "shape" &&
                     focusedNodeIdSet.has(String(row.node?.partId || "").trim());
-                  const selectable = topologyRow
-                    ? selectableTopologyRow && insideIsolation && !topologyShapeOfFocusedPart
-                    : !focused && (!selectableNodeIdSet || selectableNodeIdSet.has(selectionRowId) || selected);
+                  const selectable = expandOnlyRow
+                    ? false
+                    : topologyRow
+                      ? selectableTopologyRow && insideIsolation && !topologyShapeOfFocusedPart
+                      : !focused && (!selectableNodeIdSet || selectableNodeIdSet.has(selectionRowId) || selected);
                   const hidden = hiddenTreeRowIds.has(String(row.id || "").trim());
                   const isolationMuted = isolateActive && !insideIsolation;
-                  const rowSelectionDisabled = treeSelectionDisabled || hidden || !selectable;
+                  // Expand-only rows stay interactive (they toggle) even though
+                  // they are not selectable, so they must not read as disabled.
+                  const rowSelectionDisabled = expandOnlyRow
+                    ? treeSelectionDisabled
+                    : treeSelectionDisabled || hidden || !selectable;
                   const showSelectedRowState = selected && !hidden && !focused && !topologyShapeOfFocusedPart;
                   const hovered = !hidden && !rowSelectionDisabled && (
                     topologyRow
@@ -964,6 +1000,7 @@ export default function StepFileSheet({
                           : ""
                       : "");
                   const rowHasEnabledActionButton = !topologyRow &&
+                    !expandOnlyRow &&
                     showTreeVisibilityControls &&
                     !treeSelectionDisabled &&
                     (
@@ -988,7 +1025,7 @@ export default function StepFileSheet({
                     }
                   };
                   const handleRowHoverStart = () => {
-                    if (rowSelectionDisabled) {
+                    if (rowSelectionDisabled || expandOnlyRow) {
                       return;
                     }
                     if (topologyRow) {
@@ -1011,6 +1048,10 @@ export default function StepFileSheet({
                     }
                   };
                   const handleRowClick = (event) => {
+                    if (expandOnlyRow) {
+                      onToggleTreeNode?.(row.id);
+                      return;
+                    }
                     if (rowSelectionDisabled) {
                       event.preventDefault();
                       return;
@@ -1043,7 +1084,11 @@ export default function StepFileSheet({
                     }
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      selectRow(event);
+                      if (expandOnlyRow) {
+                        onToggleTreeNode?.(row.id);
+                      } else {
+                        selectRow(event);
+                      }
                       return;
                     }
                     if (rowHasChildren && event.key === "ArrowRight" && !rowExpanded) {
@@ -1069,6 +1114,7 @@ export default function StepFileSheet({
                     focusedNodeIdSet.size > 1 &&
                     typeof onExitAllIsolate === "function";
                   const contextHideOtherDisabled = topologyRow ||
+                    expandOnlyRow ||
                     treeSelectionDisabled ||
                     hidden ||
                     typeof onHideOtherTreeNode !== "function";
@@ -1078,6 +1124,7 @@ export default function StepFileSheet({
                       ? typeof showAllHiddenParts !== "function"
                       : typeof hideAllParts !== "function");
                   const contextVisibilityDisabled = topologyRow ||
+                    expandOnlyRow ||
                     focused ||
                     !showTreeVisibilityControls ||
                     typeof onTogglePartVisibility !== "function";
@@ -1205,7 +1252,7 @@ export default function StepFileSheet({
                                   </span>
                                 </div>
                               </div>
-                              {!topologyRow && showTreeVisibilityControls ? (
+                              {!topologyRow && !expandOnlyRow && showTreeVisibilityControls ? (
                                 <Button
                                   type="button"
                                   variant="ghost"
@@ -1256,15 +1303,15 @@ export default function StepFileSheet({
                           actionCount={contextActionCount}
                           copyReferenceDisabled={!copyReferenceTargetId || typeof onCopyTreeNodeReference !== "function"}
                           selectDisabled={contextSelectDisabled}
-                          showIsolate={!topologyRow}
+                          showIsolate={!topologyRow && !expandOnlyRow}
                           isolateDisabled={contextFocusDisabled}
                           showExitAllIsolate={contextExitAllIsolateAvailable}
                           exitAllIsolateDisabled={treeSelectionDisabled || !contextExitAllIsolateAvailable}
-                          showHideOther={!topologyRow}
+                          showHideOther={!topologyRow && !expandOnlyRow}
                           hideOtherDisabled={contextHideOtherDisabled}
                           hideAllDisabled={contextHideAllDisabled}
                           hideAllLabel="Show all"
-                          showVisibility={!topologyRow && !focused}
+                          showVisibility={!topologyRow && !expandOnlyRow && !focused}
                           visibilityDisabled={contextVisibilityDisabled}
                           showHideAll={false}
                           showExpandCollapse={rowHasChildren || actionRows.some((actionRow) => rowCanExpandOrLoad(actionRow)) || expandableTreeNodeIds.length > 0}

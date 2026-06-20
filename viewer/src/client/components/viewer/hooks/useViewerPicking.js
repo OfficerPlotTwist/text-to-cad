@@ -430,6 +430,7 @@ export function useViewerPicking({
   drawingCanvasRef = null,
   previewMode,
   pickMode,
+  preferPartHover = false,
   selectorRuntime,
   pickableFaces,
   pickableEdges,
@@ -444,6 +445,7 @@ export function useViewerPicking({
 }) {
   // Keep pointer listeners stable across parent rerenders; hover itself updates parent state.
   const pickModeRef = useRef(pickMode);
+  const preferPartHoverRef = useRef(preferPartHover);
   const selectorRuntimeRef = useRef(selectorRuntime);
   const pickableFacesRef = useRef(pickableFaces);
   const pickableEdgesRef = useRef(pickableEdges);
@@ -459,6 +461,7 @@ export function useViewerPicking({
   const allowedVertexReferenceIdsRef = useRef(new Set());
 
   pickModeRef.current = pickMode;
+  preferPartHoverRef.current = preferPartHover;
   selectorRuntimeRef.current = selectorRuntime;
   pickableFacesRef.current = pickableFaces;
   pickableEdgesRef.current = pickableEdges;
@@ -527,7 +530,8 @@ export function useViewerPicking({
       y: 0,
       lastX: NaN,
       lastY: NaN,
-      hoveredReferenceId: ""
+      hoveredReferenceId: "",
+      hoveredReferenceKind: ""
     };
     const doubleClickEnabled = !defaultToCoarsePointer;
     let activationTimerId = 0;
@@ -967,43 +971,60 @@ export function useViewerPicking({
       return edgeCandidate?.reference?.id || faceReference?.id || vertexCandidate?.reference?.id || null;
     }
 
-    function pickReferenceAtPosition(clientX, clientY, { hover = false, preferTopology = false } = {}) {
+    function pickResultId(id, kind) {
+      const normalizedId = String(id || "").trim();
+      return normalizedId ? { id: normalizedId, kind } : { id: null, kind: "" };
+    }
+
+    // Resolves the topology/part reference under the cursor and reports which ID
+    // namespace it belongs to ("part" | "reference"). Hover routing depends on
+    // this discriminator: a part id must drive the part-surface highlight while a
+    // topology id drives the face/edge overlay; conflating them silently breaks
+    // hover highlighting.
+    function resolvePickAtPosition(clientX, clientY, { hover = false, preferTopology = false } = {}) {
       setPointerFromPosition(clientX, clientY);
       const modelIntersections = intersectVisibleModelMeshes();
       const pickMode = pickModeRef.current;
       if (preferTopology) {
         const topologyReference = pickTopologyReference(modelIntersections, clientX, clientY, { hover });
         if (topologyReference) {
-          return topologyReference;
+          return pickResultId(topologyReference, "reference");
         }
       }
-      if (pickMode === VIEWER_PICK_MODE.PARTS) {
-        return pickPartReferenceFromIntersections(modelIntersections);
-      }
-      if (pickMode === VIEWER_PICK_MODE.ASSEMBLY) {
-        return pickPartReferenceFromIntersections(modelIntersections);
+      if (pickMode === VIEWER_PICK_MODE.PARTS || pickMode === VIEWER_PICK_MODE.ASSEMBLY) {
+        return pickResultId(pickPartReferenceFromIntersections(modelIntersections), "part");
       }
       if (pickMode === VIEWER_PICK_MODE.AUTO) {
-        // On HOVER, highlight the whole part under the cursor (consistent part
-        // hover even when that part's face/edge list is expanded). Topology
-        // (face/edge) resolution stays the priority for click/selection and for
-        // explicit list-row hover via preferTopology above.
-        if (hover) {
-          return pickPartReferenceFromIntersections(modelIntersections) ||
-            pickTopologyReference(modelIntersections, clientX, clientY, { hover });
+        // On HOVER, prefer highlighting the whole part under the cursor — but only
+        // where part highlighting is actually active (assembly / pickable parts /
+        // isolation). For a plain single-part STEP part highlight is disabled, so
+        // resolve the topology face/edge instead (that is the highlight users see
+        // there). Click/selection always resolves topology first.
+        if (hover && preferPartHoverRef.current) {
+          const partReference = pickPartReferenceFromIntersections(modelIntersections);
+          if (partReference) {
+            return pickResultId(partReference, "part");
+          }
+          return pickResultId(pickTopologyReference(modelIntersections, clientX, clientY, { hover }), "reference");
         }
-        return pickTopologyReference(modelIntersections, clientX, clientY, { hover }) ||
-          pickPartReferenceFromIntersections(modelIntersections);
+        const topologyReference = pickTopologyReference(modelIntersections, clientX, clientY, { hover });
+        if (topologyReference) {
+          return pickResultId(topologyReference, "reference");
+        }
+        return pickResultId(pickPartReferenceFromIntersections(modelIntersections), "part");
       }
-      // Part-level hover fallback: when the pick mode resolves nothing (e.g.
-      // NONE while the topology face/edge list is expanded, or a STEP with no
-      // pickable topology), still highlight the part under the cursor on hover
-      // so part hover keeps working. Click/activation (hover === false) is
-      // unchanged, so this never causes accidental selection.
+      // Part-level hover fallback: when the pick mode resolves nothing (e.g. NONE
+      // while the topology face/edge list is expanded), still highlight the part
+      // under the cursor on hover. Click/activation (hover === false) is unchanged,
+      // so this never causes accidental selection.
       if (hover) {
-        return pickPartReferenceFromIntersections(modelIntersections);
+        return pickResultId(pickPartReferenceFromIntersections(modelIntersections), "part");
       }
-      return null;
+      return pickResultId(null, "");
+    }
+
+    function pickReferenceAtPosition(clientX, clientY, options) {
+      return resolvePickAtPosition(clientX, clientY, options).id;
     }
 
     function pickActivationReference(clientX, clientY, pointerType = "") {
@@ -1061,14 +1082,19 @@ export function useViewerPicking({
       return contextPointer.active || primaryPointer.active || contextMenuGesture.isSuppressed();
     }
 
-    function commitHoverState(referenceId) {
+    function commitHoverState(referenceId, kind = "") {
       const normalizedReferenceId = referenceId || "";
+      const normalizedKind = normalizedReferenceId ? (kind || "") : "";
       container.style.cursor = normalizedReferenceId ? "pointer" : "";
-      if (hoverState.hoveredReferenceId === normalizedReferenceId) {
+      if (
+        hoverState.hoveredReferenceId === normalizedReferenceId &&
+        hoverState.hoveredReferenceKind === normalizedKind
+      ) {
         return;
       }
       hoverState.hoveredReferenceId = normalizedReferenceId;
-      onHoverReferenceChangeRef.current?.(normalizedReferenceId);
+      hoverState.hoveredReferenceKind = normalizedKind;
+      onHoverReferenceChangeRef.current?.(normalizedReferenceId, { kind: normalizedKind });
     }
 
     function clearHoverState() {
@@ -1083,7 +1109,8 @@ export function useViewerPicking({
         return;
       }
       hoverState.hoveredReferenceId = "";
-      onHoverReferenceChangeRef.current?.("");
+      hoverState.hoveredReferenceKind = "";
+      onHoverReferenceChangeRef.current?.("", { kind: "" });
     }
 
     function clearPendingActivation() {
@@ -1118,7 +1145,8 @@ export function useViewerPicking({
       }
       hoverState.lastX = hoverState.x;
       hoverState.lastY = hoverState.y;
-      commitHoverState(pickReferenceAtPosition(hoverState.x, hoverState.y, { hover: true }));
+      const hoverPick = resolvePickAtPosition(hoverState.x, hoverState.y, { hover: true });
+      commitHoverState(hoverPick.id, hoverPick.kind);
     }
 
     function scheduleHoverPick(clientX, clientY) {
