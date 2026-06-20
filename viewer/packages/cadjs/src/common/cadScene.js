@@ -1815,20 +1815,62 @@ function buildDisplayRecords(THREE, runtime, meshData, settings) {
     }
     runtime.modelGroup.add(mesh);
 
-    // Occlusion ghost: a flat, translucent copy of this part that renders ONLY
-    // where the part is hidden behind other geometry (depthFunc GreaterDepth),
-    // so a selected feature can be seen through whatever blocks it. It is a
-    // child of the surface mesh (shares geometry + world transform), starts
-    // invisible, and is shown/colored on selection by applyPartVisualState.
-    const ghostMaterial = new THREE.MeshBasicMaterial({
-      color: baseColor ? baseColor.clone() : new THREE.Color("#ffffff"),
+    // Occlusion ghost: an ASCII-character DITHER copy of this part that renders
+    // ONLY where the part is hidden behind other geometry (depthFunc
+    // GreaterDepth), so a selected feature can be seen through whatever blocks
+    // it. A screen-space ASCII glyph ramp stipples the obscured silhouette. It
+    // is a child of the surface mesh (shares geometry + world transform),
+    // starts invisible, and is shown/colored on selection by
+    // applyPartVisualState (which sets uColor).
+    const ghostMaterial = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
       transparent: true,
-      opacity: 0.4,
       depthTest: true,
       depthFunc: THREE.GreaterDepth,
       depthWrite: false,
-      toneMapped: false,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: baseColor ? baseColor.clone() : new THREE.Color("#8dc5ff") },
+        uOpacity: { value: 0.85 },
+        uCell: { value: 8.0 }
+      },
+      vertexShader: [
+        "void main() {",
+        "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);",
+        "}"
+      ].join("\n"),
+      fragmentShader: [
+        "precision highp float;",
+        "uniform vec3 uColor;",
+        "uniform float uOpacity;",
+        "uniform float uCell;",
+        "out vec4 fragColor;",
+        "float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }",
+        "float glyphBit(int level, ivec2 g){",
+        "  if(level <= 0) return 0.0;",
+        "  int idx = g.y * 5 + g.x;",
+        "  uint mask = 0u;",
+        "  if(level == 1) mask = 0x20000u;",       // '.'
+        "  else if(level == 2) mask = 0x20080u;",  // ':'
+        "  else if(level == 3) mask = 0x23880u;",  // '+'
+        "  else if(level == 4) mask = 0xABAA0u;",  // '*'
+        "  else if(level == 5) mask = 0xAFABEAu;", // '#'
+        "  else mask = 0xE9D72Eu;",                // '@'
+        "  return ((mask >> uint(idx)) & 1u) == 1u ? 1.0 : 0.0;",
+        "}",
+        "void main(){",
+        "  vec2 cellId = floor(gl_FragCoord.xy / uCell);",
+        "  vec2 inCell = fract(gl_FragCoord.xy / uCell);",
+        "  ivec2 g = ivec2(clamp(floor(inCell * 5.0), 0.0, 4.0));",
+        "  float n = hash(cellId);",                 // per-cell density -> ascii ramp glyph
+        "  int level = int(floor(n * 6.0)) + 1;",
+        "  float ink = glyphBit(level, g);",
+        "  float feather = 0.55 + 0.45 * hash(cellId + 3.7);", // uneven stipple feather
+        "  float a = ink * uOpacity * feather;",
+        "  if(a < 0.02) discard;",
+        "  fragColor = vec4(uColor, a);",
+        "}"
+      ].join("\n")
     });
     const ghostMesh = new THREE.Mesh(geometryEntry.geometry, ghostMaterial);
     ghostMesh.renderOrder = 30;

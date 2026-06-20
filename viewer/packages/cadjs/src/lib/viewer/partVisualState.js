@@ -354,8 +354,9 @@ export function applyPartVisualState(THREE, records, {
     if (record.ghostMesh && record.ghostMaterial) {
       const showGhost = isSelected && !isHidden;
       record.ghostMesh.visible = showGhost;
-      if (showGhost) {
-        record.ghostMaterial.color.copy(selectedSurfaceColor);
+      const ghostColorUniform = record.ghostMaterial.uniforms?.uColor?.value;
+      if (showGhost && ghostColorUniform?.copy) {
+        ghostColorUniform.copy(selectedSurfaceColor);
       }
     }
   }
