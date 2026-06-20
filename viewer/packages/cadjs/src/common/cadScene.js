@@ -1828,11 +1828,15 @@ function buildDisplayRecords(THREE, runtime, meshData, settings) {
       depthTest: true,
       depthFunc: THREE.GreaterDepth,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      // FrontSide + Greater: the ghost draws ONLY where this part's front face
+      // is behind something else (occluded by ANOTHER part in front). The part's
+      // own back faces no longer self-ghost, and visible (front-most) fragments
+      // fail the Greater test, so nothing draws over the unobscured surface.
+      side: THREE.FrontSide,
       uniforms: {
         uColor: { value: baseColor ? baseColor.clone() : new THREE.Color("#8dc5ff") },
-        uOpacity: { value: 0.85 },
-        uCell: { value: 8.0 }
+        uOpacity: { value: 0.9 },
+        uCoverage: { value: 0.6 }
       },
       vertexShader: [
         "void main() {",
@@ -1843,32 +1847,24 @@ function buildDisplayRecords(THREE, runtime, meshData, settings) {
         "precision highp float;",
         "uniform vec3 uColor;",
         "uniform float uOpacity;",
-        "uniform float uCell;",
+        "uniform float uCoverage;",          // fraction of pixels kept (dither density)
         "out vec4 fragColor;",
-        "float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }",
-        "float glyphBit(int level, ivec2 g){",
-        "  if(level <= 0) return 0.0;",
-        "  int idx = g.y * 5 + g.x;",
-        "  uint mask = 0u;",
-        "  if(level == 1) mask = 0x20000u;",       // '.'
-        "  else if(level == 2) mask = 0x20080u;",  // ':'
-        "  else if(level == 3) mask = 0x23880u;",  // '+'
-        "  else if(level == 4) mask = 0xABAA0u;",  // '*'
-        "  else if(level == 5) mask = 0xAFABEAu;", // '#'
-        "  else mask = 0xE9D72Eu;",                // '@'
-        "  return ((mask >> uint(idx)) & 1u) == 1u ? 1.0 : 0.0;",
-        "}",
+        "const int BAYER8[64] = int[64](",   // ordered (Bayer) 8x8 dither matrix
+        "  0,32,8,40,2,34,10,42,",
+        "  48,16,56,24,50,18,58,26,",
+        "  12,44,4,36,14,46,6,38,",
+        "  60,28,52,20,62,30,54,22,",
+        "  3,35,11,43,1,33,9,41,",
+        "  51,19,59,27,49,17,57,25,",
+        "  15,47,7,39,13,45,5,37,",
+        "  63,31,55,23,61,29,53,21);",
         "void main(){",
-        "  vec2 cellId = floor(gl_FragCoord.xy / uCell);",
-        "  vec2 inCell = fract(gl_FragCoord.xy / uCell);",
-        "  ivec2 g = ivec2(clamp(floor(inCell * 5.0), 0.0, 4.0));",
-        "  float n = hash(cellId);",                 // per-cell density -> ascii ramp glyph
-        "  int level = int(floor(n * 6.0)) + 1;",
-        "  float ink = glyphBit(level, g);",
-        "  float feather = 0.55 + 0.45 * hash(cellId + 3.7);", // uneven stipple feather
-        "  float a = ink * uOpacity * feather;",
-        "  if(a < 0.02) discard;",
-        "  fragColor = vec4(uColor, a);",
+        "  ivec2 p = ivec2(gl_FragCoord.xy);",
+        "  int x = p.x & 7;",
+        "  int y = p.y & 7;",
+        "  float threshold = (float(BAYER8[y * 8 + x]) + 0.5) / 64.0;",
+        "  if(uCoverage <= threshold) discard;",   // ordered dither: keep the densest cells
+        "  fragColor = vec4(uColor, uOpacity);",
         "}"
       ].join("\n")
     });
