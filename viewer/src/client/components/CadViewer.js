@@ -4694,6 +4694,7 @@ const CadViewer = forwardRef(function CadViewer({
     drawingCanvasRef,
     previewMode,
     pickMode,
+    preferPartHover: partVisualStateEnabled,
     selectorRuntime: activeSelectorRuntime,
     pickableFaces: filteredPickableFaces,
     pickableEdges: filteredPickableEdges,

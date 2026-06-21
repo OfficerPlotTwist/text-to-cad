@@ -204,6 +204,7 @@ function syncCadSurfaceEdgeHighlight(THREE, record, edgeColor, edgeOpacity = nul
 
 export function applyPartVisualState(THREE, records, {
   viewerTheme,
+  baseTheme,
   edgeSettings,
   hiddenPartIds,
   hoveredPartId,
@@ -212,7 +213,11 @@ export function applyPartVisualState(THREE, records, {
   translucentPartIds,
   showEdges,
   displayMode = CAD_DISPLAY_MODE.SOLID
-}) {
+} = {}) {
+  // `baseTheme` is the snapshot/headless render path's name for the same theme
+  // object the interactive viewer passes as `viewerTheme`; accept either so both
+  // paths share this single implementation.
+  const resolvedTheme = viewerTheme ?? baseTheme;
   const hidden = new Set(Array.isArray(hiddenPartIds) ? hiddenPartIds : []);
   const selected = new Set(Array.isArray(selectedPartIds) ? selectedPartIds : []);
   // Parts rendered as see-through ghosts (e.g. negative/cut features when the
@@ -223,15 +228,15 @@ export function applyPartVisualState(THREE, records, {
       .map((id) => String(id || "").trim())
       .filter(Boolean)
   );
-  const baseEdgeColor = edgeSettings?.color || viewerTheme?.edge || BASE_VIEWER_THEME.edge;
-  const defaultSurfaceOpacity = Number.isFinite(Number(viewerTheme?.surfaceOpacity))
-    ? Number(viewerTheme.surfaceOpacity)
+  const baseEdgeColor = edgeSettings?.color || resolvedTheme?.edge || BASE_VIEWER_THEME.edge;
+  const defaultSurfaceOpacity = Number.isFinite(Number(resolvedTheme?.surfaceOpacity))
+    ? Number(resolvedTheme.surfaceOpacity)
     : 1;
   const focusIds = new Set(normalizePartIdList(focusedPartId));
   const hasFocus = focusIds.size > 0;
   const baseEdgeOpacity = Number.isFinite(Number(edgeSettings?.opacity))
     ? clamp(Number(edgeSettings.opacity), 0, 1)
-    : (viewerTheme?.edgeOpacity ?? BASE_VIEWER_THEME.edgeOpacity ?? CAD_EDGE_OPACITY);
+    : (resolvedTheme?.edgeOpacity ?? BASE_VIEWER_THEME.edgeOpacity ?? CAD_EDGE_OPACITY);
   const transparentDisplayMode = displayModeUsesTransparentSurfaces(displayMode);
   const highlightEdgeOpacity = Number.isFinite(Number(edgeSettings?.highlightOpacity))
     ? clamp(Number(edgeSettings.highlightOpacity), 0, 1)
@@ -244,6 +249,9 @@ export function applyPartVisualState(THREE, records, {
   } = getPartHighlightColors(THREE, { edgeSettings });
 
   for (const record of Array.isArray(records) ? records : []) {
+    if (!record?.mesh || !record?.material) {
+      continue;
+    }
     const effectStyle = record.effectStyle && typeof record.effectStyle === "object" ? record.effectStyle : {};
     const effectHidden = record.effectVisible === false;
     const effectColor = readSourceColor(THREE, effectStyle.color);

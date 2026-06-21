@@ -29,6 +29,9 @@ import {
   applyDisplayRecordTransform
 } from "./displayRecordTransform.js";
 import { axisIndex, normalizeStepClipSettings } from "../lib/viewer/clipPlane.js";
+// Single canonical part visual-state implementation, shared with the interactive
+// viewer (previously duplicated here for the snapshot/headless render path).
+import { applyPartVisualState } from "../lib/viewer/partVisualState.js";
 import {
   clampSceneModelRadius,
   getSceneScaleSettings,
@@ -1173,139 +1176,7 @@ function syncCadSurfaceEdgeHighlight(THREE, record, edgeColor, edgeOpacity = nul
   }
 }
 
-export function applyPartVisualState(THREE, records, {
-  baseTheme = DEFAULT_THEME,
-  edgeSettings,
-  hiddenPartIds,
-  hoveredPartId,
-  focusedPartId,
-  selectedPartIds,
-  showEdges = true
-} = {}) {
-  const hidden = new Set(Array.isArray(hiddenPartIds) ? hiddenPartIds : []);
-  const selected = new Set(Array.isArray(selectedPartIds) ? selectedPartIds : []);
-  const hovered = new Set(
-    (Array.isArray(hoveredPartId) ? hoveredPartId : [hoveredPartId])
-      .map((id) => String(id || "").trim())
-      .filter(Boolean)
-  );
-  const baseEdgeColor = edgeSettings?.color || baseTheme?.edge || DEFAULT_THEME.edge;
-  const defaultSurfaceOpacity = Number.isFinite(Number(baseTheme?.surfaceOpacity))
-    ? Number(baseTheme.surfaceOpacity)
-    : 1;
-  const focusIds = new Set(normalizePartIdList(focusedPartId));
-  const hasFocus = focusIds.size > 0;
-  const baseEdgeOpacity = Number.isFinite(Number(edgeSettings?.opacity))
-    ? clamp(Number(edgeSettings.opacity), 0, 1)
-    : (baseTheme?.edgeOpacity ?? DEFAULT_THEME.edgeOpacity ?? CAD_EDGE_OPACITY);
-  const highlightEdgeOpacity = Number.isFinite(Number(edgeSettings?.highlightOpacity))
-    ? clamp(Number(edgeSettings.highlightOpacity), 0, 1)
-    : 1;
-  const edgeHighlightColor = String(edgeSettings?.highlightColor || REFERENCE_SELECTED_COLOR).trim() || REFERENCE_SELECTED_COLOR;
-  const hoveredSurfaceColor = new THREE.Color(REFERENCE_HOVER_COLOR);
-  const hoveredEdgeColor = new THREE.Color(edgeHighlightColor);
-  const selectedSurfaceColor = new THREE.Color(REFERENCE_SELECTED_COLOR);
-  const selectedEdgeColor = new THREE.Color(edgeHighlightColor);
-
-  for (const record of Array.isArray(records) ? records : []) {
-    if (!record?.mesh || !record?.material) {
-      continue;
-    }
-    const effectStyle = record.effectStyle && typeof record.effectStyle === "object" ? record.effectStyle : {};
-    const effectHidden = record.effectVisible === false;
-    const effectColor = readSourceColor(THREE, effectStyle.color);
-    const effectEdgeColor = readSourceColor(THREE, effectStyle.edgeColor);
-    const effectEmissive = readSourceColor(THREE, effectStyle.emissive);
-    const isHidden = partIdMatchesSet(record.partId, hidden);
-    const isSelected = !isHidden && (partIdMatchesSet(record.partId, selected) || record.effectHighlighted === true);
-    const isHovered = !isHidden && !effectHidden && partIdMatchesSet(record.partId, hovered);
-    const isFocused = !isHidden && !effectHidden && hasFocus && partIdMatchesSet(record.partId, focusIds);
-    const isDimmed = !isHidden && !effectHidden && hasFocus && !isFocused;
-    const isHighlighted = isSelected || isHovered;
-
-    record.mesh.visible = !effectHidden;
-    if (record.edges) {
-      record.edges.visible = showEdges && !effectHidden;
-    }
-    if (record.silhouette) {
-      record.silhouette.visible = !effectHidden;
-    }
-    syncHighlightRenderOrder(record, record.mesh, "baseMeshRenderOrder", isHighlighted, PART_HIGHLIGHT_SURFACE_RENDER_ORDER);
-    syncHighlightRenderOrder(record, record.edges, "baseEdgeRenderOrder", isHighlighted, PART_HIGHLIGHT_EDGE_RENDER_ORDER);
-
-    const baseSurfaceOpacity = Number.isFinite(Number(record.baseOpacity))
-      ? Number(record.baseOpacity)
-      : defaultSurfaceOpacity;
-    const effectOpacity = Number.isFinite(Number(effectStyle.opacity))
-      ? clamp(Number(effectStyle.opacity), 0, 1)
-      : 1;
-    const effectEdgeOpacity = Number.isFinite(Number(effectStyle.edgeOpacity))
-      ? clamp(Number(effectStyle.edgeOpacity), 0, 1)
-      : effectOpacity;
-    const highlightedEdgeOpacity = (isSelected || isHovered) ? highlightEdgeOpacity * effectEdgeOpacity : null;
-    const dimmedSurfaceOpacity = Math.min(baseSurfaceOpacity * effectOpacity, FOCUSED_DIMMED_SURFACE_OPACITY);
-    const highlightedSurfaceOpacity = isSelected
-      ? clamp((baseSurfaceOpacity * effectOpacity) + PART_SELECTED_OPACITY_BOOST, 0, 1)
-      : isHovered
-        ? clamp((baseSurfaceOpacity * effectOpacity) + PART_HOVER_OPACITY_BOOST, 0, 1)
-        : baseSurfaceOpacity * effectOpacity;
-    const nextSurfaceOpacity = isHidden || isDimmed ? dimmedSurfaceOpacity : highlightedSurfaceOpacity;
-    syncSurfaceTransparency(record, isHidden || isDimmed || isHighlighted, nextSurfaceOpacity, {
-      writeTransparentDepth: !isHidden && !isDimmed
-    });
-    record.material.opacity = nextSurfaceOpacity;
-
-    if (record.baseColor && record.material.color) {
-      record.material.color.copy(
-        isSelected
-          ? selectedSurfaceColor
-          : isHovered
-            ? hoveredSurfaceColor
-            : effectColor || record.baseColor
-      );
-    }
-
-    if ("emissive" in record.material && record.material.emissive) {
-      if (isSelected) {
-        record.material.emissive.set(REFERENCE_SELECTED_COLOR);
-      } else if (isHovered) {
-        record.material.emissive.set(REFERENCE_HOVER_COLOR);
-      } else if (record.baseEmissiveColor && record.baseEmissiveIntensity > 0) {
-        record.material.emissive.copy(record.baseEmissiveColor);
-      } else {
-        record.material.emissive.set(0x000000);
-      }
-      record.material.emissiveIntensity = isSelected
-        ? 0.08
-        : isHovered
-          ? 0.12
-          : effectEmissive
-            ? clamp(Number(effectStyle.emissiveIntensity) || 0.22, 0, 2)
-            : clamp(Number(record.baseEmissiveIntensity) || 0, 0, 2);
-      if (!isSelected && !isHovered && effectEmissive) {
-        record.material.emissive.copy(effectEmissive);
-      }
-    }
-
-    const nextEdgeColor = isSelected
-      ? selectedEdgeColor
-      : isHovered
-        ? hoveredEdgeColor
-        : effectEdgeColor || baseEdgeColor;
-    syncCadSurfaceEdgeHighlight(THREE, record, nextEdgeColor, highlightedEdgeOpacity);
-
-    if (record.edgeMaterial) {
-      record.edgeMaterial.color?.set?.(nextEdgeColor);
-      syncLineMaterialOpacity(record.edgeMaterial, isSelected
-        ? highlightEdgeOpacity * effectEdgeOpacity
-        : isHovered
-          ? highlightEdgeOpacity * effectEdgeOpacity
-          : isHidden || isDimmed
-            ? nextSurfaceOpacity
-            : baseEdgeOpacity * effectEdgeOpacity);
-    }
-  }
-}
+export { applyPartVisualState };
 
 function resetParameterEffects(records) {
   for (const record of Array.isArray(records) ? records : []) {
